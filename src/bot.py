@@ -1,7 +1,6 @@
 import os
 import random
 import threading
-import time
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -74,7 +73,6 @@ KEYWORD_RESPONSES = {
 
 LINKERS = [", ", " опять ", " и ", " снова ", " ну и ", " плюс "]
 
-# Память диалогов: chat_id -> deque последних сообщений
 HISTORY = defaultdict(lambda: deque(maxlen=8))
 LAST_REPLY = {}
 
@@ -118,15 +116,12 @@ def groq_reply(user_text: str, history) -> str:
     return chat.choices[0].message.content.strip()
 
 def smart_reply(chat_id: int, user_text: str) -> str:
-    # 1) Пробуем Groq
     try:
         hist = HISTORY[chat_id]
         reply = groq_reply(user_text, hist)
-        # антиповтор
         if reply == LAST_REPLY.get(chat_id):
             reply = build_card()
     except Exception:
-        # 2) Фолбэк — ключевые слова
         reply = keyword_reply(user_text) or build_card()
 
     LAST_REPLY[chat_id] = reply
@@ -140,6 +135,13 @@ async def refresh_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     HISTORY[update.effective_chat.id].clear()
     LAST_REPLY.pop(update.effective_chat.id, None)
     await update.message.reply_text("История сброшена.")
+
+async def test_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        reply = groq_reply("проверка связи", [])
+        await update.message.reply_text(f"✅ Groq работает.\nОтвет: {reply}")
+    except Exception as e:
+        await update.message.reply_text(f"❌ Groq недоступен.\nОшибка: {e}")
 
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user and update.effective_user.is_bot:
@@ -165,10 +167,14 @@ def run_dummy_server():
 
 def main():
     threading.Thread(target=run_dummy_server, daemon=True).start()
+
     app = ApplicationBuilder().token(TOKEN).build()
+
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("refresh", refresh_cmd))
+    app.add_handler(CommandHandler("test", test_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+
     print("Bot started...")
     app.run_polling()
 
