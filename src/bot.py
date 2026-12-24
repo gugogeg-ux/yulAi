@@ -1,8 +1,10 @@
+import os
 import random
 from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
+from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTypes
 
-# Список всех фраз
+TOKEN = os.getenv("BOT_TOKEN")
+
 PHRASES = [
     "Гондон штопаный",
     "Бабушки из АСУПа",
@@ -46,24 +48,30 @@ PHRASES = [
     "Кто меня сегодня выбесит?",
     "Я нечего грузить не буду!",
     "НАТАША!",
-    "Лагактика"
+    "Лагактика",
 ]
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Бот запущен! Напиши /phrase чтобы получить случайную фразу.")
+LINKERS = [", ", " опять ", " и ", " снова "]
 
-async def phrase(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(random.choice(PHRASES))
+def build_card() -> str:
+    count = random.choices([1, 2], weights=[40, 60])[0]
+    parts = random.sample(PHRASES, count)
+    if count == 1:
+        return parts[0]
+    linker = random.choice(LINKERS)
+    return f"{parts[0]}{linker}{parts[1]}"
 
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # Если хочешь, чтобы бот отвечал случайной фразой на любое сообщение:
-    await update.message.reply_text(random.choice(PHRASES))
+    if update.effective_user and update.effective_user.is_bot:
+        return
+    if random.random() < 0.3:
+        await update.message.reply_text(build_card())
+
+def main():
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+    print("Bot started...")
+    app.run_polling()
 
 if __name__ == "__main__":
-    app = ApplicationBuilder().token("ТВОЙ_ТОКЕН_БОТА").build()
-
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("phrase", phrase))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
-
-    app.run_polling()
+    main()
