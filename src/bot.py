@@ -66,7 +66,8 @@ def build_card() -> str:
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user and update.effective_user.is_bot:
         return
-    if random.random() < 0.3:
+    if random.random() < 1
+    :
         await update.message.reply_text(build_card())
 
 # --- Веб-сервер-заглушка для Render ---
