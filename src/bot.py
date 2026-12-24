@@ -84,7 +84,7 @@ def build_card() -> str:
     linker = random.choice(LINKERS)
     return f"{parts[0]}{linker}{parts[1]}"
 
-def keyword_reply(user_text: str) -> str:
+def keyword_reply(user_text: str) -> str | None:
     text = user_text.lower()
     candidates = []
     for keys, replies in KEYWORD_RESPONSES.items():
@@ -96,12 +96,16 @@ def keyword_reply(user_text: str) -> str:
 
 def groq_reply(user_text: str, history) -> str:
     phrase_list = "\n".join(f"- {p}" for p in PHRASES)
-    history_text = "\n".join(f"Пользователь: {m[0]}\nБот: {m[1]}" for m in history) if history else "История пуста."
+    history_text = (
+        "\n".join(f"Пользователь: {m[0]}\nБот: {m[1]}" for m in history)
+        if history else "История пуста."
+    )
 
     prompt = (
         "Ты саркастичный мемный бот. Отвечай коротко (1–2 фразы), "
         "используя ТОЛЬКО фразы из списка ниже. Не придумывай новые. "
-        "Учитывай контекст предыдущих сообщений. Не повторяй последнюю фразу бота.\n\n"
+        "Учитывай контекст предыдущих сообщений. Не повторяй последнюю фразу бота. "
+        'Если ни одна фраза не подходит, ответь: "Ну тупые".\n\n'
         f"Список фраз:\n{phrase_list}\n\n"
         f"История диалога:\n{history_text}\n\n"
         f"Сообщение пользователя: {user_text}\n"
@@ -111,7 +115,7 @@ def groq_reply(user_text: str, history) -> str:
         model="openai/gpt-oss-120b",
         messages=[{"role": "user", "content": prompt}],
         temperature=0.95,
-        max_tokens=80,
+        max_tokens=120,
     )
     return chat.choices[0].message.content.strip()
 
@@ -119,10 +123,16 @@ def smart_reply(chat_id: int, user_text: str) -> str:
     try:
         hist = HISTORY[chat_id]
         reply = groq_reply(user_text, hist)
-        if reply == LAST_REPLY.get(chat_id):
+        if not reply or not reply.strip():
+            reply = keyword_reply(user_text) or build_card()
+        elif reply == LAST_REPLY.get(chat_id):
             reply = build_card()
     except Exception:
         reply = keyword_reply(user_text) or build_card()
+
+    reply = reply.strip()
+    if not reply:
+        reply = build_card()
 
     LAST_REPLY[chat_id] = reply
     HISTORY[chat_id].append((user_text, reply))
@@ -139,6 +149,8 @@ async def refresh_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def test_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         reply = groq_reply("проверка связи", [])
+        if not reply or not reply.strip():
+            reply = "(пустой ответ от Groq)"
         await update.message.reply_text(f"✅ Groq работает.\nОтвет: {reply}")
     except Exception as e:
         await update.message.reply_text(f"❌ Groq недоступен.\nОшибка: {e}")
