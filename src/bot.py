@@ -1,7 +1,10 @@
 import os
 import random
 import threading
+import time
+from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
 from groq import Groq
@@ -56,7 +59,24 @@ PHRASES = [
     "Лагактика",
 ]
 
+KEYWORD_RESPONSES = {
+    ("туп", "дур", "глуп"): ["Ну ТУПАЯ!", "Ну тупые", "Дуры тупорылы"],
+    ("привет", "хай", "здоров", "ку"): ["Наташа, надевай давай свои лабутены", "Батька", "Ну нахер"],
+    ("дела", "как"): ["Да блин!", "Ну сколько можно!", "Мрак"],
+    ("бесит", "злит", "раздраж", "достал"): ["Меня это уже бесит", "Кто меня сегодня выбесит?"],
+    ("работа", "дедлайн", "срок", "проект"): ["Сжечь технологов (в аду)", "Все через Сфинктор", "Печатная машинка"],
+    ("устал", "спать", "сон", "отдых"): ["Какать пошла", "Я нечего грузить не буду!"],
+    ("дурак", "идиот", "лох"): ["Козел вонючий", "Овца", "Пошла нахуй"],
+    ("плохо", "грустно", "печаль"): ["Это писец", "Я уже не знаю ничего!", "Вера звонит"],
+    ("хорошо", "круто", "класс"): ["Лагактика ОММ", "Батька", "Танюшка Опасность"],
+    ("наташа", "натаха"): ["НАТАША!", "Наташа, надевай давай свои лабутены"],
+}
+
 LINKERS = [", ", " опять ", " и ", " снова ", " ну и ", " плюс "]
+
+# Память диалогов: chat_id -> deque последних сообщений
+HISTORY = defaultdict(lambda: deque(maxlen=8))
+LAST_REPLY = {}
 
 def build_card() -> str:
     count = random.choices([1, 2], weights=[40, 60])[0]
@@ -66,36 +86,67 @@ def build_card() -> str:
     linker = random.choice(LINKERS)
     return f"{parts[0]}{linker}{parts[1]}"
 
-def smart_reply(user_text: str) -> str:
+def keyword_reply(user_text: str) -> str:
+    text = user_text.lower()
+    candidates = []
+    for keys, replies in KEYWORD_RESPONSES.items():
+        if any(k in text for k in keys):
+            candidates.extend(replies)
+    if candidates:
+        return random.choice(candidates)
+    return None
+
+def groq_reply(user_text: str, history) -> str:
     phrase_list = "\n".join(f"- {p}" for p in PHRASES)
+    history_text = "\n".join(f"Пользователь: {m[0]}\nБот: {m[1]}" for m in history) if history else "История пуста."
+
     prompt = (
-        f"Ты саркастичный мемный бот. Ответь на сообщение пользователя, "
-        f"используя ОДНУ или ДВЕ фразы из списка ниже (выбери подходящие по смыслу). "
-        f"Не придумывай новые фразы, используй только из списка. "
-        f"Ответь коротко, без пояснений.\n\n"
+        "Ты саркастичный мемный бот. Отвечай коротко (1–2 фразы), "
+        "используя ТОЛЬКО фразы из списка ниже. Не придумывай новые. "
+        "Учитывай контекст предыдущих сообщений. Не повторяй последнюю фразу бота.\n\n"
         f"Список фраз:\n{phrase_list}\n\n"
-        f"Сообщение пользователя: {user_text}\n\n"
-        f"Ответ:"
+        f"История диалога:\n{history_text}\n\n"
+        f"Сообщение пользователя: {user_text}\n"
+        "Ответ:"
     )
+    chat = client.chat.completions.create(
+        model="llama-3.3-70b-versatile",
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.95,
+        max_tokens=80,
+    )
+    return chat.choices[0].message.content.strip()
+
+def smart_reply(chat_id: int, user_text: str) -> str:
+    # 1) Пробуем Groq
     try:
-        chat = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.9,
-            max_tokens=80,
-        )
-        return chat.choices[0].message.content.strip()
+        hist = HISTORY[chat_id]
+        reply = groq_reply(user_text, hist)
+        # антиповтор
+        if reply == LAST_REPLY.get(chat_id):
+            reply = build_card()
     except Exception:
-        return build_card()  # если API упал — случайная карточка
+        # 2) Фолбэк — ключевые слова
+        reply = keyword_reply(user_text) or build_card()
+
+    LAST_REPLY[chat_id] = reply
+    HISTORY[chat_id].append((user_text, reply))
+    return reply
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Бот запущен! Пиши любое сообщение — отвечу.")
 
+async def refresh_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    HISTORY[update.effective_chat.id].clear()
+    LAST_REPLY.pop(update.effective_chat.id, None)
+    await update.message.reply_text("История сброшена.")
+
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user and update.effective_user.is_bot:
         return
+    chat_id = update.effective_chat.id
     text = update.message.text or ""
-    reply = smart_reply(text)
+    reply = smart_reply(chat_id, text)
     await update.message.reply_text(reply)
 
 # --- Заглушка веб-сервера для Render ---
@@ -116,6 +167,7 @@ def main():
     threading.Thread(target=run_dummy_server, daemon=True).start()
     app = ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("refresh", refresh_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
     print("Bot started...")
     app.run_polling()
