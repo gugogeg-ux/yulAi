@@ -8,6 +8,7 @@ from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTyp
 TOKEN = os.getenv("BOT_TOKEN")
 
 PHRASES = [
+    # Из Word
     "Гондон штопаный",
     "Бабушки из АСУПа",
     "Пойду на дорожку схожу",
@@ -28,6 +29,7 @@ PHRASES = [
     "Констанция (отдельный котел в аду)",
     "Лагактика ОММ",
     "Печатная машинка",
+    # Из Excel
     "Да блин!",
     "Ну сколько можно!",
     "Ну ТУПАЯ!",
@@ -53,9 +55,10 @@ PHRASES = [
     "Лагактика",
 ]
 
-LINKERS = [", ", " опять ", " и ", " снова "]
+LINKERS = [", ", " опять ", " и ", " снова ", " ну и ", " плюс "]
 
 def build_card() -> str:
+    # 40% — одна фраза, 60% — две фразы
     count = random.choices([1, 2], weights=[40, 60])[0]
     parts = random.sample(PHRASES, count)
     if count == 1:
@@ -63,14 +66,17 @@ def build_card() -> str:
     linker = random.choice(LINKERS)
     return f"{parts[0]}{linker}{parts[1]}"
 
+async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Бот запущен! Пиши любое сообщение — отвечу.")
+
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Игнорируем сообщения от ботов
     if update.effective_user and update.effective_user.is_bot:
         return
-    if True
-    :
-        await update.message.reply_text(build_card())
+    # Отвечаем на каждое текстовое сообщение
+    await update.message.reply_text(build_card())
 
-# --- Веб-сервер-заглушка для Render ---
+# --- Заглушка веб-сервера для Render ---
 class DummyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -85,9 +91,15 @@ def run_dummy_server():
     server.serve_forever()
 
 def main():
+    # Запускаем заглушку в фоновом потоке
     threading.Thread(target=run_dummy_server, daemon=True).start()
+
     app = ApplicationBuilder().token(TOKEN).build()
+
+    from telegram.ext import CommandHandler
+    app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+
     print("Bot started...")
     app.run_polling()
 
